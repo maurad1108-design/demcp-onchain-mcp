@@ -251,4 +251,4 @@ if not hasattr(mcp, "streamable_http_app") and hasattr(mcp, "sse_app"):
     mcp.streamable_http_app = mcp.sse_app
 
 if __name__ == "__main__":
-    mcp = FastMCP("Onchain", host="0.0.0.0", port=8080)
+    mcp.run(transport="streamable-http")
