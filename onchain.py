@@ -4,8 +4,7 @@ import json
 from mcp.server.fastmcp import FastMCP
 
 # Serveur MCP de lecture on-chain (adresses publiques uniquement)
-mcp = FastMCP("onchain-mcp", host="127.0.0.1", port=8080)
-
+mcp = FastMCP("onchain-mcp", host="0.0.0.0", port=8080)
 USER_AGENT = "ONCHAIN-MCP/1.0"
 
 # Adresses publiques de l'utilisateur (defauts, modifiables a l'appel)
