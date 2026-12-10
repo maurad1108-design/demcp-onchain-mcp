@@ -1,0 +1,255 @@
+from typing import Any
+import httpx
+import json
+from mcp.server.fastmcp import FastMCP
+
+# Serveur MCP de lecture on-chain (adresses publiques uniquement)
+mcp = FastMCP("onchain-mcp", host="127.0.0.1", port=8080)
+
+USER_AGENT = "ONCHAIN-MCP/1.0"
+
+# Adresses publiques de l'utilisateur (defauts, modifiables a l'appel)
+BTC_ADDRESSES = [
+    "bc1q3jwme9rfgqu3k4qs8a5evn62n7egdv3nsec7rw",
+    "bc1q0ust40s3x3wxj93cka8wuflxen9llhah0f4gjk",
+    "bc1qq868073jsn0qr4p9qq9399zvj4l92k2fxlw254",
+    "bc1q5gdcq6d247h9vj3twvesmhd2e5al9u92lyd2ua",
+    "bc1q46unek2fhrtkxx3s73wsqdlzg4sz0m47x9wtwm",
+    "bc1qrdgpxcmmc2mlrqh0j47yyqm6jc4r48ykanh7tc",
+]
+EVM_ADDRESS = "0x706Fc968E67F4f3ef91ffE96cD3d5218100f4668"
+SOL_ADDRESS = "ALhXrgu5C8ijTK1m5UgFbZDD4kqrUawjHB3A1rYYVWCr"
+COSMOS_ADDRESSES = {
+    "cosmos": "cosmos1p345ydhv34q52a7ph5pya70ec882tm7kqndkk9",
+    "injective": "inj1wphuj68x0a8na7gll6tv602jrqgq73ng4e3flu",
+    "akash": "akash1p345ydhv34q52a7ph5pya70ec882tm7kdgq30l",
+    "osmosis": "osmo1p345ydhv34q52a7ph5pya70ec882tm7kqndkk9",
+}
+EVM_RPCS = {
+    "ethereum": "https://ethereum-rpc.publicnode.com",
+    "bnb": "https://bsc-rpc.publicnode.com",
+    "arbitrum": "https://arbitrum-one-rpc.publicnode.com",
+    "optimism": "https://optimism-rpc.publicnode.com",
+    "polygon": "https://polygon-bor-rpc.publicnode.com",
+}
+SOLANA_RPC = "https://solana-rpc.publicnode.com"
+DENOM_EXPONENTS = {"uatom": 6, "uinj": 18, "uakt": 6, "uosmo": 6, "ugrt": 18, "aakt": 18}
+
+
+async def make_json_request(url: str, payload: dict[str, Any] | None = None) -> Any:
+    """Requete GET (payload=None) ou POST JSON, avec gestion d'erreur."""
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json",
+               "Content-Type": "application/json"}
+    async with httpx.AsyncClient() as client:
+        try:
+            if payload is None:
+                r = await client.get(url, headers=headers, timeout=60.0)
+            else:
+                r = await client.post(url, headers=headers, json=payload, timeout=60.0)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            print(f"Error requesting {url}: {e}")
+            return None
+
+
+async def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
+    url = EVM_RPCS.get(chain.lower())
+    if not url:
+        return None
+    data = await make_json_request(url, {"jsonrpc": "2.0", "id": 1,
+                                        "method": method, "params": params})
+    if data and "result" in data:
+        return data["result"]
+    return None
+
+
+def denom_display(amount: float, denom: str) -> float:
+    exp = DENOM_EXPONENTS.get(denom, 6 if denom.startswith("u") else 0)
+    return amount / (10 ** exp)
+
+
+@mcp.tool()
+async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
+    """Solde d'une adresse Bitcoin (mempool.space) : funded, spent, solde en sats et BTC, nb de transactions."""
+    d = await make_json_request(f"https://mempool.space/api/address/{address}")
+    if d is None:
+        return json.dumps({"error": "echec mempool.space"})
+    cs = d.get("chain_stats", {})
+    funded, spent = cs.get("funded", 0), cs.get("spent", 0)
+    return json.dumps({"address": address, "funded_sats": funded,
+                       "spent_sats": spent, "balance_sats": funded - spent,
+                       "balance_btc": (funded - spent) / 1e8,
+                       "tx_count": cs.get("tx_count", 0)})
+
+
+@mcp.tool()
+async def get_btc_portfolio() -> str:
+    """Solde consolide des six adresses Bitcoin de l'utilisateur (sats, BTC, par adresse)."""
+    rows, total = [], 0
+    for a in BTC_ADDRESSES:
+        d = await make_json_request(f"https://mempool.space/api/address/{a}")
+        if d is None:
+            rows.append({"address": a, "error": "echec"})
+            continue
+        cs = d.get("chain_stats", {})
+        bal = cs.get("funded", 0) - cs.get("spent", 0)
+        total += bal
+        rows.append({"address": a, "balance_sats": bal, "tx_count": cs.get("tx_count", 0)})
+    return json.dumps({"addresses": rows, "total_sats": total, "total_btc": total / 1e8})
+
+
+@mcp.tool()
+async def get_evm_native(chain: str = "arbitrum", address: str = EVM_ADDRESS) -> str:
+    """Solde natif (ETH, BNB...) d'une adresse. chain : ethereum, bnb, arbitrum, optimism, polygon."""
+    r = await evm_rpc(chain, "eth_getBalance", [address, "latest"])
+    if r is None:
+        return json.dumps({"error": f"echec RPC {chain}"})
+    wei = int(r, 16)
+    return json.dumps({"chain": chain.lower(), "address": address,
+                       "wei": wei, "native": wei / 1e18})
+
+
+@mcp.tool()
+async def get_evm_token(chain: str = "arbitrum", contract: str = "", address: str = EVM_ADDRESS) -> str:
+    """Solde d'un token ERC20 par contrat. chain idem get_evm_native, contract = adresse du token."""
+    if not contract:
+        return json.dumps({"error": "contract requis"})
+    data_bal = "0x70a08231" + "0" * 24 + address.lower().replace("0x", "")
+    res = await evm_rpc(chain, "eth_call", [{"to": contract, "data": data_bal}, "latest"])
+    if res is None:
+        return json.dumps({"error": "echec balanceOf"})
+    raw = int(res, 16)
+    dec = 0
+    dres = await evm_rpc(chain, "eth_call", [{"to": contract, "data": "0x313ce567"}, "latest"])
+    if dres and dres != "0x":
+        try:
+            dec = int(dres, 16)
+        except Exception:
+            dec = 0
+    return json.dumps({"chain": chain.lower(), "contract": contract,
+                       "raw": raw, "decimals": dec,
+                       "balance": raw / (10 ** dec) if dec else raw})
+
+
+@mcp.tool()
+async def get_solana_native(address: str = SOL_ADDRESS) -> str:
+    """Solde SOL natif d'une adresse (lamports et SOL)."""
+    d = await make_json_request(SOLANA_RPC, {"jsonrpc": "2.0", "id": 1,
+                                             "method": "getBalance",
+                                             "params": [address]})
+    if not d or "result" not in d:
+        return json.dumps({"error": "echec RPC solana"})
+    lam = d["result"].get("value", 0)
+    return json.dumps({"address": address, "lamports": lam, "sol": lam / 1e9})
+
+
+@mcp.tool()
+async def get_solana_tokens(address: str = SOL_ADDRESS) -> str:
+    """Tokens SPL detenus par une adresse (mint, quantite), hors soldes nuls."""
+    d = await make_json_request(SOLANA_RPC, {
+        "jsonrpc": "2.0", "id": 1,
+        "method": "getTokenAccountsByOwner",
+        "params": [address,
+                   {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},
+                   {"encoding": "jsonParsed"}]})
+    if not d or "result" not in d:
+        return json.dumps({"error": "echec RPC solana"})
+    rows = []
+    for acc in d["result"].get("value", []):
+        info = acc.get("account", {}).get("data", {}).get("parsed", {}).get("info", {})
+        mint = info.get("mint", "?")
+        ta = info.get("tokenAmount", {})
+        amt = ta.get("uiAmount")
+        if amt:
+            rows.append({"mint": mint, "amount": amt, "decimals": ta.get("decimals")})
+    return json.dumps({"address": address, "tokens": rows[:30]})
+
+
+async def cosmos_lcd(chain: str) -> str | None:
+    info = await make_json_request(f"https://chains.cosmos.directory/{chain.lower()}")
+    if not info:
+        return None
+    rest = info.get("best_apis", {}).get("rest", [])
+    if rest:
+        return rest[0].get("address", "").rstrip("/")
+    return None
+
+
+@mcp.tool()
+async def get_cosmos_balances(chain: str = "injective", address: str = "") -> str:
+    """Soldes bancaires d'une adresse Cosmos (cosmos, injective, akash, osmosis), convertis."""
+    addr = address or COSMOS_ADDRESSES.get(chain.lower(), "")
+    if not addr:
+        return json.dumps({"error": "chaine ou adresse inconnue"})
+    lcd = await cosmos_lcd(chain)
+    if lcd is None:
+        return json.dumps({"error": "echec resolution LCD " + chain})
+    d = await make_json_request(f"{lcd}/cosmos/bank/v1beta1/balances/{addr}")
+    if d is None:
+        return json.dumps({"error": "echec LCD " + chain})
+    rows = []
+    for b in d.get("balances", []):
+        amt = float(b.get("amount", 0))
+        den = b.get("den", "?")
+        rows.append({"denom": den, "raw": amt, "display": denom_display(amt, den)})
+    return json.dumps({"chain": chain.lower(), "address": addr, "balances": rows})
+
+
+@mcp.tool()
+async def get_cosmos_staking(chain: str = "injective", address: str = "") -> str:
+    """Delegations de staking d'une adresse Cosmos, par validateur."""
+    addr = address or COSMOS_ADDRESSES.get(chain.lower(), "")
+    if not addr:
+        return json.dumps({"error": "chaine ou adresse inconnue"})
+    lcd = await cosmos_lcd(chain)
+    if lcd is None:
+        return json.dumps({"error": "echec resolution LCD " + chain})
+    d = await make_json_request(f"{lcd}/cosmos/staking/v1beta1/delegations/{addr}")
+    if d is None:
+        return json.dumps({"error": "echec LCD " + chain})
+    rows = []
+    for r in d.get("delegation_responses", []):
+        dele = r.get("delegation", {})
+        bal = r.get("balance", {})
+        amt = float(bal.get("amount", 0))
+        rows.append({"validator": dele.get("validator_address"),
+                     "denom": bal.get("den"), "raw": amt,
+                     "display": denom_display(amt, bal.get("den", ""))})
+    return json.dumps({"chain": chain.lower(), "address": addr, "delegations": rows})
+
+
+@mcp.tool()
+async def get_cosmos_rewards(chain: str = "injective", address: str = "") -> str:
+    """Recompenses de staking non reclamation d'une adresse Cosmos, total et par validateur."""
+    addr = address or COSMOS_ADDRESSES.get(chain.lower(), "")
+    if not addr:
+        return json.dumps({"error": "chaine ou adresse inconnue"})
+    lcd = await cosmos_lcd(chain)
+    if lcd is None:
+        return json.dumps({"error": "echec resolution LCD " + chain})
+    d = await make_json_request(f"{lcd}/cosmos/distribution/v1beta1/delegators/{addr}/rewards")
+    if d is None:
+        return json.dumps({"error": "echec LCD " + chain})
+    rows = []
+    for r in d.get("rewards", []):
+        per = []
+        for x in r.get("reward", []):
+            amt = float(x.get("amount", 0))
+            per.append({"denom": x.get("denom"), "raw": amt,
+                        "display": denom_display(amt, x.get("denom", ""))})
+        rows.append({"validator": r.get("validator_address"), "reward": per})
+    return json.dumps({"chain": chain.lower(), "address": addr,
+                       "rewards": rows, "total": d.get("total")})
+
+
+async def make_request(url: str) -> Any:
+    return await make_json_request(url)
+
+
+# Compatibilite entre versions de la librairie mcp
+if not hasattr(mcp, "streamable_http_app") and hasattr(mcp, "sse_app"):
+    mcp.streamable_http_app = mcp.sse_app
+
+if __name__ == "__main__":
+    mcp = FastMCP("Onchain", host="0.0.0.0", port=8080)
