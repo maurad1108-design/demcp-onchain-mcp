@@ -70,12 +70,13 @@ def denom_display(amount: float, denom: str) -> float:
 
 @mcp.tool()
 async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
-    """Solde d'une adresse Bitcoin (mempool.space) : funded, spent, solde en sats et BTC, nb de transactions."""
+    """Solde d'une adresse Bitcoin (mempool.space) : recus, depenses, solde en sats et BTC, nb de transactions."""
     d = await make_json_request(f"https://mempool.space/api/address/{address}")
     if d is None:
         return json.dumps({"error": "echec mempool.space"})
     cs = d.get("chain_stats", {})
-    funded, spent = cs.get("funded", 0), cs.get("spent", 0)
+    funded = cs.get("funded_txo_sum", 0)
+    spent = cs.get("spent_txo_sum", 0)
     return json.dumps({"address": address, "funded_sats": funded,
                        "spent_sats": spent, "balance_sats": funded - spent,
                        "balance_btc": (funded - spent) / 1e8,
@@ -92,7 +93,7 @@ async def get_btc_portfolio() -> str:
             rows.append({"address": a, "error": "echec"})
             continue
         cs = d.get("chain_stats", {})
-        bal = cs.get("funded", 0) - cs.get("spent", 0)
+        bal = cs.get("funded_txo_sum", 0) - cs.get("spent_txo_sum", 0)
         total += bal
         rows.append({"address": a, "balance_sats": bal, "tx_count": cs.get("tx_count", 0)})
     return json.dumps({"addresses": rows, "total_sats": total, "total_btc": total / 1e8})
