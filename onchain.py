@@ -147,33 +147,44 @@ async def get_solana_native(address: str = SOL_ADDRESS) -> str:
 @mcp.tool()
 async def get_solana_tokens(address: str = SOL_ADDRESS) -> str:
     """Tokens SPL detenus par une adresse (mint, quantite), hors soldes nuls."""
-    d = await make_json_request(SOLANA_RPC, {
-        "jsonrpc": "2.0", "id": 1,
-        "method": "getTokenAccountsByOwner",
-        "params": [address,
-                   {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},
-                   {"encoding": "jsonParsed"}]})
-    if not d or "result" not in d:
-        return json.dumps({"error": "echec RPC solana"})
-    rows = []
-    for acc in d["result"].get("value", []):
-        info = acc.get("account", {}).get("data", {}).get("parsed", {}).get("info", {})
-        mint = info.get("mint", "?")
-        ta = info.get("tokenAmount", {})
-        amt = ta.get("uiAmount")
-        if amt:
-            rows.append({"mint": mint, "amount": amt, "decimals": ta.get("decimals")})
-    return json.dumps({"address": address, "tokens": rows[:30]})
+    rpcs = ["https://solana-rpc.publicnode.com",
+            "https://api.mainnet-beta.solana.com",
+            "https://solana.public-rpc.com"]
+    payload = {"jsonrpc": "2.0", "id": 1,
+               "method": "getTokenAccountsByOwner",
+               "params": [address,
+                          {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},
+                          {"encoding": "jsonParsed"}]}
+    errs = []
+    for rpc in rpcs:
+        d = await make_json_request(rpc, payload)
+        if d and "result" in d:
+            rows = []
+            for acc in d["result"].get("value", []):
+                info = acc.get("account", {}).get("data", {}).get("parsed", {}).get("info", {})
+                mint = info.get("mint", "?")
+                ta = info.get("tokenAmount", {})
+                amt = ta.get("uiAmount")
+                if amt:
+                    rows.append({"mint": mint, "amount": amt, "decimals": ta.get("decimals")})
+            return json.dumps({"address": address, "tokens": rows[:30]})
+        if d and "error" in d:
+            errs.append(rpc + " : " + json.dumps(d["error"])[:120])
+        else:
+            errs.append(rpc + " : pas de reponse")
+    return json.dumps({"error": "echec RPC solana", "details": errs})
+
+
+COSMOS_LCDS = {
+    "cosmos": "https://cosmos-api.polkachu.com",
+    "injective": "https://injective-api.polkachu.com",
+    "akash": "https://akash-api.polkachu.com",
+    "osmosis": "https://osmosis-api.polkachu.com",
+}
 
 
 async def cosmos_lcd(chain: str) -> str | None:
-    info = await make_json_request(f"https://chains.cosmos.directory/{chain.lower()}")
-    if not info:
-        return None
-    rest = info.get("best_apis", {}).get("rest", [])
-    if rest:
-        return rest[0].get("address", "").rstrip("/")
-    return None
+    return COSMOS_LCDS.get(chain.lower())
 
 
 @mcp.tool()
