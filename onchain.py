@@ -1,6 +1,7 @@
 from typing import Any
 import httpx
 import json
+from datetime import datetime, timezone
 from mcp.server.fastmcp import FastMCP
 
 # Serveur MCP de lecture on-chain (adresses publiques uniquement)
@@ -320,5 +321,4 @@ async def get_solana_stake(accounts: str = "") -> str:
 
 
 
-if __name__ == "__main__":
-       mcp.run(transport="streamable-http")
+# --------
