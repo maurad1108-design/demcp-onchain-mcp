@@ -32,7 +32,7 @@ EVM_RPCS = {
     "polygon": "https://polygon-bor-rpc.publicnode.com",
 }
 SOLANA_RPC = "https://solana-rpc.publicnode.com"
-DENOM_EXPONENTS = {"uatom": 6, "uinj": 18, "uakt": 6, "uosmo": 6, "ugrt": 18, "aakt": 18}
+DENOM_EXPONENTS = {"inj": 18, "uatom": 6, "uinj": 18, "uakt": 6, "uosmo": 6, "ugrt": 18, "aakt": 18}
 
 
 async def make_json_request(url: str, payload: dict[str, Any] | None = None) -> Any:
@@ -202,7 +202,7 @@ async def get_cosmos_balances(chain: str = "injective", address: str = "") -> st
     rows = []
     for b in d.get("balances", []):
         amt = float(b.get("amount", 0))
-        den = b.get("den", "?")
+        den = b.get("denom", "?")
         rows.append({"denom": den, "raw": amt, "display": denom_display(amt, den)})
     return json.dumps({"chain": chain.lower(), "address": addr, "balances": rows})
 
@@ -225,8 +225,8 @@ async def get_cosmos_staking(chain: str = "injective", address: str = "") -> str
         bal = r.get("balance", {})
         amt = float(bal.get("amount", 0))
         rows.append({"validator": dele.get("validator_address"),
-                     "denom": bal.get("den"), "raw": amt,
-                     "display": denom_display(amt, bal.get("den", ""))})
+                     "denom": bal.get("denom"), "raw": amt,
+                     "display": denom_display(amt, bal.get("denom", ""))})
     return json.dumps({"chain": chain.lower(), "address": addr, "delegations": rows})
 
 
@@ -321,4 +321,4 @@ async def get_solana_stake(accounts: str = "") -> str:
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    mcp.run(transport="
