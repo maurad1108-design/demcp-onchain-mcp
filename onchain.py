@@ -265,7 +265,7 @@ if not hasattr(mcp, "streamable_http_app") and hasattr(mcp, "sse_app"):
 # ------------------------------------------------------------------
 # Comptes de staking Solana (extension du 13/12/2026)
 # ------------------------------------------------------------------
-SOL_RPCS_STAKE = ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com", "https://solana.public-rpc.com"]
+SOL_RPCS_STAKE = ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com"]
 STAKE_DEFAUT = "BuUXhuFKYrdpzziZf5uN2ccb16sYyqJiViNU2wFqyr7x,HMXHk3hQcduB2GUNPkMZqpfpRZczkHwawPLDWoeEeRys"
 
 
@@ -275,7 +275,7 @@ async def get_solana_stake(accounts: str = "") -> str:
     accs = [a.strip() for a in (accounts or STAKE_DEFAUT).split(",") if a.strip()]
     resultats = []
     for acc in accs:
-        payload = {"jsonrpc": "2.0", "id": 1, "method": "getParsedAccountInfo", "params": [acc, {"encoding": "jsonParsed"}]}
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [acc, {"encoding": "jsonParsed"}]}
         data = None
         erreurs = []
         for rpc in SOL_RPCS_STAKE:
@@ -294,10 +294,10 @@ async def get_solana_stake(accounts: str = "") -> str:
         if data is None:
             resultats.append({"compte": acc, "erreur": erreurs})
             continue
-        val = data.get("result", {}).get("value", {})
-        info = val.get("value") if isinstance(val, dict) else None
-        parsed = (info or {}).get("parsed", {}) if isinstance(info, dict) else {}
-        lamports = val.get("lamports") if isinstance(val, dict) else None
+        val = data.get("result", {}).get("value", {}) or {}
+        lamports = val.get("lamports")
+        bloc = val.get("data") or {}
+        parsed = bloc.get("parsed", {}) if bloc.get("program") else {}
         if parsed.get("type") != "stake":
             resultats.append({"compte": acc, "type": parsed.get("type", "inconnu"), "lamports": lamports})
             continue
@@ -316,7 +316,7 @@ async def get_solana_stake(accounts: str = "") -> str:
             "autorise_staker": authorized.get("staker"),
             "autorise_withdrawer": authorized.get("withdrawer"),
         })
-    return json.dumps({"comptes": resultats, "source": "RPC public Solana, jsonParsed"})
+    return json.dumps({"comptes": resultats, "source": "RPC public Solana, getAccountInfo jsonParsed"})
 
 
 
