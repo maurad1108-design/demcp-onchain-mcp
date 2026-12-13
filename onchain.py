@@ -321,4 +321,134 @@ async def get_solana_stake(accounts: str = "") -> str:
 
 
 
-# --------
+# ------------------------------------------------------------------
+# Détection de mouvements Solana et Cosmos (extension du 13/12/2026, v4)
+# ------------------------------------------------------------------
+@mcp.tool()
+async def get_solana_transactions(address: str = SOL_ADDRESS, limit: int = 50, depuis: str = "") -> str:
+    """Transactions d'une adresse Solana (signatures, dates, statut) : les `limit` plus récentes, ou en remontant jusqu'à la date ISO `depuis` (pagination, max 5 pages)."""
+    n = max(1, min(int(limit), 100))
+    seuil = None
+    if depuis:
+        try:
+            seuil = datetime.fromisoformat(depuis.replace("Z", "+00:00")).timestamp()
+        except Exception:
+            return json.dumps({"error": "parametre depuis invalide (format ISO attendu, ex. 2024-01-01)"})
+    rows = []
+    curseur = None
+    erreurs = []
+    for _ in range(5):
+        params = [address, {"limit": n}] if curseur is None else [address, {"limit": n, "before": curseur}]
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "getSignaturesForAddress", "params": params}
+        data = None
+        for rpc in SOL_RPCS_STAKE:
+            try:
+                async with httpx.AsyncClient(timeout=20) as c:
+                    resp = await c.post(rpc, json=payload)
+                    resp.raise_for_status()
+                    body = resp.json()
+                if "error" in body:
+                    erreurs.append(f"{rpc}: {body['error']}")
+                    continue
+                data = body
+                break
+            except Exception as e:
+                erreurs.append(f"{rpc}: {e}")
+        if data is None:
+            break
+        lot = data.get("result", [])
+        if not lot:
+            break
+        for x in lot:
+            ts = x.get("blockTime")
+            if seuil is not None and ts and ts < seuil:
+                return json.dumps({"address": address, "nb": len(rows), "transactions": rows, "tronque_a": depuis,
+                                   "source": "RPC public Solana, getSignaturesForAddress pagine"})
+            rows.append({"signature": x.get("signature"),
+                         "date": datetime.fromtimestamp(ts, tz=timezone.utc).isoformat() if ts else None,
+                         "statut": "erreur" if x.get("err") else "ok",
+                         "slot": x.get("slot"),
+                         "memo": x.get("memo")})
+        if seuil is None and len(rows) >= n:
+            break
+        curseur = lot[-1].get("signature")
+    if not rows and erreurs:
+        return json.dumps({"error": "echec RPC solana", "detail": erreurs})
+    return json.dumps({"address": address, "nb": len(rows), "transactions": rows,
+                       "source": "RPC public Solana, getSignaturesForAddress pagine"})
+
+
+@mcp.tool()
+async def get_cosmos_transactions(chain: str = "injective", limit: int = 50, depuis: str = "") -> str:
+    """Transactions envoyées par l'adresse Cosmos de la chaîne (hash, date, statut) : les `limit` plus récentes, ou en remontant jusqu'à la date ISO `depuis` (pagination, max 5 pages)."""
+    addr = COSMOS_ADDRESSES.get(chain.lower(), "")
+    if not addr:
+        return json.dumps({"error": "chaine inconnue"})
+    lcd = await cosmos_lcd(chain)
+    if lcd is None:
+        return json.dumps({"error": "echec resolution LCD " + chain})
+    n = max(1, min(int(limit), 100))
+    seuil = None
+    if depuis:
+        try:
+            seuil = datetime.fromisoformat(depuis.replace("Z", "+00:00"))
+        except Exception:
+            return json.dumps({"error": "parametre depuis invalide (format ISO attendu, ex. 2024-01-01)"})
+    rows = []
+    cle = ""
+    for _ in range(5):
+        url = f"{lcd}/cosmos/tx/v1beta1/txs?events=message.sender%3D%27{addr}%27&order_by=ORDER_BY_DESC&pagination.limit={n}"
+        if cle:
+            url += f"&pagination.key={cle}"
+        d = await make_json_request(url)
+        if d is None:
+            break
+        lot = d.get("tx_responses") or []
+        if not lot:
+            break
+        for t in lot:
+            code = t.get("code", 0)
+            date_tx = t.get("timestamp")
+            if seuil is not None and date_tx:
+                try:
+                    if datetime.fromisoformat(date_tx.replace("Z", "+00:00")) < seuil:
+                        return json.dumps({"chain": chain.lower(), "address": addr, "nb": len(rows),
+                                          "transactions": rows, "tronque_a": depuis,
+                                          "source": "LCD Polkachu, cosmos/tx/v1beta1 pagine"})
+                except Exception:
+                    pass
+            rows.append({"hash": t.get("txhash"),
+                         "date": date_tx,
+                         "hauteur": t.get("height"),
+                         "statut": "erreur" if code not in (0, "0") else "ok"})
+        if seuil is None and len(rows) >= n:
+            break
+        nxt = (d.get("pagination") or {}).get("next_key")
+        if not nxt:
+            break
+        cle = str(httpx.QueryParams({"k": nxt})).split("k=")[-1]
+    return json.dumps({"chain": chain.lower(), "address": addr, "nb": len(rows), "transactions": rows,
+                      "source": "LCD Polkachu, cosmos/tx/v1beta1 pagine"})
+
+
+@mcp.tool()
+async def get_btc_transactions(address: str = BTC_ADDRESSES[0]) -> str:
+    """Liste des transactions d'une adresse Bitcoin (mempool.space) : txid, date, montant, statut — corroboration de l'historique."""
+    d = await make_json_request(f"https://mempool.space/api/address/{address}/txs")
+    if d is None:
+        return json.dumps({"error": "echec mempool.space pour " + address})
+    rows = []
+    for tx in d[:50]:
+        sens = sum((v.get("value", 0) for v in tx.get("vout", []) if address in v.get("scriptpubkey_address", "")))
+        entree = sum((vin.get("prevout", {}).get("value", 0) for vin in tx.get("vin", []) if address in vin.get("prevout", {}).get("scriptpubkey_address", "")))
+        ts = tx.get("status", {}).get("block_time")
+        rows.append({"txid": tx.get("txid"),
+                     "date": datetime.fromtimestamp(ts, tz=timezone.utc).isoformat() if ts else None,
+                     "recu_sats": entree, "envoye_sats": sens,
+                     "statut": "confirme" if tx.get("status", {}).get("confirmed") else "non confirme"})
+    return json.dumps({"address": address, "nb": len(rows), "transactions": rows,
+                       "source": "mempool.space, /address/txs"})
+
+
+if __name__ == "__main__":
+    mcp.run(transport="streamable-http")
