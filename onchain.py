@@ -262,5 +262,63 @@ async def make_request(url: str) -> Any:
 if not hasattr(mcp, "streamable_http_app") and hasattr(mcp, "sse_app"):
     mcp.streamable_http_app = mcp.sse_app
 
+# ------------------------------------------------------------------
+# Comptes de staking Solana (extension du 13/12/2026)
+# ------------------------------------------------------------------
+SOL_RPCS_STAKE = ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com", "https://solana.public-rpc.com"]
+STAKE_DEFAUT = "BuUXhuFKYrdpzziZf5uN2ccb16sYyqJiViNU2wFqyr7x,HMXHk3hQcduB2GUNPkMZqpfpRZczkHwawPLDWoeEeRys"
+
+
+@mcp.tool()
+async def get_solana_stake(accounts: str = "") -> str:
+    """Soldes et délégations des comptes de staking Solana. accounts : adresses de stake accounts séparées par virgules ; vide = les deux comptes Overclock de l'utilisateur."""
+    accs = [a.strip() for a in (accounts or STAKE_DEFAUT).split(",") if a.strip()]
+    resultats = []
+    for acc in accs:
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "getParsedAccountInfo", "params": [acc, {"encoding": "jsonParsed"}]}
+        data = None
+        erreurs = []
+        for rpc in SOL_RPCS_STAKE:
+            try:
+                async with httpx.AsyncClient(timeout=20) as c:
+                    resp = await c.post(rpc, json=payload)
+                    resp.raise_for_status()
+                    body = resp.json()
+                if "error" in body:
+                    erreurs.append(f"{rpc}: {body['error']}")
+                    continue
+                data = body
+                break
+            except Exception as e:
+                erreurs.append(f"{rpc}: {e}")
+        if data is None:
+            resultats.append({"compte": acc, "erreur": erreurs})
+            continue
+        val = data.get("result", {}).get("value", {})
+        info = val.get("value") if isinstance(val, dict) else None
+        parsed = (info or {}).get("parsed", {}) if isinstance(info, dict) else {}
+        lamports = val.get("lamports") if isinstance(val, dict) else None
+        if parsed.get("type") != "stake":
+            resultats.append({"compte": acc, "type": parsed.get("type", "inconnu"), "lamports": lamports})
+            continue
+        stake_info = parsed.get("info", {})
+        delegation = stake_info.get("stake", {}).get("delegation", {})
+        authorized = stake_info.get("meta", {}).get("authorized", {})
+        resultats.append({
+            "compte": acc,
+            "type": "stake",
+            "sol_total_compte": round((lamports or 0) / 1_000_000_000, 9),
+            "sol_delegue": round((delegation.get("stake") or 0) / 1_000_000_000, 9),
+            "validateur_vote": delegation.get("voter"),
+            "activation_slot": delegation.get("activationSlot"),
+            "desactivation_slot": delegation.get("deactivationSlot"),
+            "actif": delegation.get("deactivationSlot", 0) == 0,
+            "autorise_staker": authorized.get("staker"),
+            "autorise_withdrawer": authorized.get("withdrawer"),
+        })
+    return json.dumps({"comptes": resultats, "source": "RPC public Solana, jsonParsed"})
+
+
+
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")
