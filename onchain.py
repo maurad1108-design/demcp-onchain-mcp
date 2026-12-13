@@ -321,4 +321,4 @@ async def get_solana_stake(accounts: str = "") -> str:
 
 
 if __name__ == "__main__":
-    mcp.run(transport="
+       mcp.run(transport="streamable-http")
