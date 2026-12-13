@@ -120,7 +120,10 @@ async def get_evm_token(chain: str = "arbitrum", contract: str = "", address: st
     res = await evm_rpc(chain, "eth_call", [{"to": contract, "data": data_bal}, "latest"])
     if res is None:
         return json.dumps({"error": "echec balanceOf"})
-    raw = int(res, 16)
+    try:
+        raw = int(res, 16)
+    except (ValueError, TypeError):
+        raw = 0
     dec = 0
     dres = await evm_rpc(chain, "eth_call", [{"to": contract, "data": "0x313ce567"}, "latest"])
     if dres and dres != "0x":
@@ -181,6 +184,13 @@ COSMOS_LCDS = {
     "injective": "https://injective-api.polkachu.com",
     "akash": "https://akash-api.polkachu.com",
     "osmosis": "https://osmosis-api.polkachu.com",
+}
+
+COSMOS_TX_RPCS = {
+    "cosmos": "https://cosmos-rpc.polkachu.com",
+    "injective": "https://injective-rpc.polkachu.com",
+    "akash": "https://akash-rpc.polkachu.com",
+    "osmosis": "https://osmosis-rpc.polkachu.com",
 }
 
 
@@ -341,6 +351,7 @@ async def get_solana_transactions(address: str = SOL_ADDRESS, limit: int = 50, d
         params = [address, {"limit": n}] if curseur is None else [address, {"limit": n, "before": curseur}]
         payload = {"jsonrpc": "2.0", "id": 1, "method": "getSignaturesForAddress", "params": params}
         data = None
+        lot = []
         for rpc in SOL_RPCS_STAKE:
             try:
                 async with httpx.AsyncClient(timeout=20) as c:
@@ -350,14 +361,13 @@ async def get_solana_transactions(address: str = SOL_ADDRESS, limit: int = 50, d
                 if "error" in body:
                     erreurs.append(f"{rpc}: {body['error']}")
                     continue
-                data = body
-                break
+                lot = body.get("result", [])
+                if lot:
+                    data = body
+                    break
             except Exception as e:
                 erreurs.append(f"{rpc}: {e}")
-        if data is None:
-            break
-        lot = data.get("result", [])
-        if not lot:
+        if data is None or not lot:
             break
         for x in lot:
             ts = x.get("blockTime")
@@ -394,41 +404,56 @@ async def get_cosmos_transactions(chain: str = "injective", limit: int = 50, dep
             seuil = datetime.fromisoformat(depuis.replace("Z", "+00:00"))
         except Exception:
             return json.dumps({"error": "parametre depuis invalide (format ISO attendu, ex. 2024-01-01)"})
+    rpc_base = COSMOS_TX_RPCS.get(chain.lower())
     rows = []
-    cle = ""
-    for _ in range(5):
+    source = "RPC Tendermint Polkachu, tx_search"
+    if rpc_base:
+        page = 1
+        while page <= 5:
+            url = f"{rpc_base}/tx_search?query=%22message.sender%3D%27{addr}%27%22&per_page=50&page={page}&order_by=%22desc%22"
+            d = await make_json_request(url)
+            if d is None:
+                break
+            lot = (d.get("result") or {}).get("txs") or []
+            if not lot:
+                break
+            for t in lot:
+                code = (t.get("tx_result") or {}).get("code", 0)
+                date_tx = t.get("timestamp")
+                if seuil is not None and date_tx:
+                    try:
+                        if datetime.fromisoformat(date_tx.replace("Z", "+00:00")) < seuil:
+                            return json.dumps({"chain": chain.lower(), "address": addr, "nb": len(rows),
+                                              "transactions": rows, "tronque_a": depuis, "source": source})
+                    except Exception:
+                        pass
+                rows.append({"hash": t.get("hash"),
+                             "date": date_tx,
+                             "hauteur": t.get("height"),
+                             "statut": "erreur" if code not in (0, "0") else "ok"})
+            if seuil is None and len(rows) >= n:
+                break
+            page += 1
+    if not rows:
+        source = "LCD Polkachu, cosmos/tx/v1beta1 (repli, indexation possible desactivee)"
         url = f"{lcd}/cosmos/tx/v1beta1/txs?events=message.sender%3D%27{addr}%27&order_by=ORDER_BY_DESC&pagination.limit={n}"
-        if cle:
-            url += f"&pagination.key={cle}"
         d = await make_json_request(url)
-        if d is None:
-            break
-        lot = d.get("tx_responses") or []
-        if not lot:
-            break
-        for t in lot:
-            code = t.get("code", 0)
-            date_tx = t.get("timestamp")
-            if seuil is not None and date_tx:
-                try:
-                    if datetime.fromisoformat(date_tx.replace("Z", "+00:00")) < seuil:
-                        return json.dumps({"chain": chain.lower(), "address": addr, "nb": len(rows),
-                                          "transactions": rows, "tronque_a": depuis,
-                                          "source": "LCD Polkachu, cosmos/tx/v1beta1 pagine"})
-                except Exception:
-                    pass
-            rows.append({"hash": t.get("txhash"),
-                         "date": date_tx,
-                         "hauteur": t.get("height"),
-                         "statut": "erreur" if code not in (0, "0") else "ok"})
-        if seuil is None and len(rows) >= n:
-            break
-        nxt = (d.get("pagination") or {}).get("next_key")
-        if not nxt:
-            break
-        cle = str(httpx.QueryParams({"k": nxt})).split("k=")[-1]
+        if d is not None:
+            for t in (d.get("tx_responses") or [])[:n]:
+                code = t.get("code", 0)
+                date_tx = t.get("timestamp")
+                if seuil is not None and date_tx:
+                    try:
+                        if datetime.fromisoformat(date_tx.replace("Z", "+00:00")) < seuil:
+                            break
+                    except Exception:
+                        pass
+                rows.append({"hash": t.get("txhash"),
+                             "date": date_tx,
+                             "hauteur": t.get("height"),
+                             "statut": "erreur" if code not in (0, "0") else "ok"})
     return json.dumps({"chain": chain.lower(), "address": addr, "nb": len(rows), "transactions": rows,
-                      "source": "LCD Polkachu, cosmos/tx/v1beta1 pagine"})
+                      "source": source})
 
 
 @mcp.tool()
