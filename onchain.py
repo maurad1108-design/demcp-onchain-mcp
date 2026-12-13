@@ -406,6 +406,7 @@ async def get_cosmos_transactions(chain: str = "injective", limit: int = 50, dep
             return json.dumps({"error": "parametre depuis invalide (format ISO attendu, ex. 2024-01-01)"})
     rpc_base = COSMOS_TX_RPCS.get(chain.lower())
     rows = []
+    dates_blocs = {}
     source = "RPC Tendermint Polkachu, tx_search"
     if rpc_base:
         page = 1
@@ -420,6 +421,12 @@ async def get_cosmos_transactions(chain: str = "injective", limit: int = 50, dep
             for t in lot:
                 code = (t.get("tx_result") or {}).get("code", 0)
                 date_tx = t.get("timestamp")
+                if not date_tx and rpc_base and len(dates_blocs) < 15 and str(t.get("height")) not in dates_blocs:
+                    h = str(t.get("height"))
+                    db = await make_json_request(f"{rpc_base}/block?height={h}")
+                    dates_blocs[h] = ((db.get("result") or {}).get("block") or {}).get("header", {}).get("time")
+                if not date_tx:
+                    date_tx = dates_blocs.get(str(t.get("height")))
                 if seuil is not None and date_tx:
                     try:
                         if datetime.fromisoformat(date_tx.replace("Z", "+00:00")) < seuil:
