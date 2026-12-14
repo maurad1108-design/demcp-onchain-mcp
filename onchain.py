@@ -53,6 +53,16 @@ async def make_json_request(url: str, payload: dict[str, Any] | None = None) -> 
             return None
 
 
+async def make_json_request_raw(url: str) -> Any:
+    """Comme make_json_request mais propage l'exception, pour diagnostiquer les echecs."""
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json",
+               "Content-Type": "application/json"}
+    async with httpx.AsyncClient() as client:
+        r = await client.get(url, headers=headers, timeout=60.0)
+        r.raise_for_status()
+        return r.json()
+
+
 async def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
     url = EVM_RPCS.get(chain.lower())
     if not url:
@@ -76,7 +86,7 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
     errs: list[str] = []
     for base in ("https://mempool.space/api/address/", "https://blockstream.info/api/address/"):
         try:
-            d = await make_json_request(base + address)
+            d = await make_json_request_raw(base + address)
         except Exception as e:
             errs.append(base.split("/")[2] + ": " + str(e)[:80])
         if d and isinstance(d, dict) and "chain_stats" in d:
@@ -84,7 +94,7 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
         d = None
     if d is None:
         try:
-            bc = await make_json_request(f"https://api.blockcypher.com/v1/btc/main/addrs/{address}/balance")
+            bc = await make_json_request_raw(f"https://api.blockcypher.com/v1/btc/main/addrs/{address}/balance")
         except Exception as e:
             bc = None
             errs.append("blockcypher: " + str(e)[:80])
@@ -93,7 +103,7 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
                                "balance_sats": bc["final_balance"], "balance_btc": bc["final_balance"] / 1e8,
                                "tx_count": bc.get("n_tx", 0), "source": "blockcypher"})
         try:
-            bc2 = await make_json_request(f"https://api.blockchair.com/bitcoin/dashboards/address/{address}")
+            bc2 = await make_json_request_raw(f"https://api.blockchair.com/bitcoin/dashboards/address/{address}")
         except Exception as e:
             bc2 = None
             errs.append("blockchair: " + str(e)[:80])
@@ -103,7 +113,7 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
                                "balance_sats": a.get("balance"), "balance_btc": a.get("balance", 0) / 1e8,
                                "tx_count": a.get("transaction_count"), "source": "blockchair"})
         try:
-            bi = await make_json_request(f"https://blockchain.info/rawaddr/{address}?limit=0")
+            bi = await make_json_request_raw(f"https://blockchain.info/rawaddr/{address}?limit=0")
         except Exception as e:
             bi = None
             errs.append("blockchain.info: " + str(e)[:80])
@@ -112,7 +122,7 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
                                "balance_sats": bi["final_balance"], "balance_btc": bi["final_balance"] / 1e8,
                                "tx_count": bi.get("n_tx", 0), "source": "blockchain.info"})
         try:
-            sc = await make_json_request(f"https://chain.so/api/v2/get_address_balance/BTC/{address}")
+            sc = await make_json_request_raw(f"https://chain.so/api/v2/get_address_balance/BTC/{address}")
         except Exception as e:
             sc = None
             errs.append("sochain: " + str(e)[:80])
