@@ -84,7 +84,18 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
             return json.dumps({"address": address, "funded_sats": None, "spent_sats": None,
                                "balance_sats": bc["final_balance"], "balance_btc": bc["final_balance"] / 1e8,
                                "tx_count": bc.get("n_tx", 0), "source": "blockcypher"})
-        return json.dumps({"error": "echec mempool.space, blockstream et blockcypher"})
+        bc2 = await make_json_request(f"https://api.blockchair.com/bitcoin/dashboards/address/{address}")
+        if bc2 and isinstance(bc2, dict) and bc2.get("data", {}).get(address):
+            a = bc2["data"][address]["address"]
+            return json.dumps({"address": address, "funded_sats": a.get("received"), "spent_sats": a.get("spent"),
+                               "balance_sats": a.get("balance"), "balance_btc": a.get("balance", 0) / 1e8,
+                               "tx_count": a.get("transaction_count"), "source": "blockchair"})
+        bi = await make_json_request(f"https://blockchain.info/rawaddr/{address}?limit=0")
+        if bi and isinstance(bi, dict) and "final_balance" in bi:
+            return json.dumps({"address": address, "funded_sats": bi.get("total_received"), "spent_sats": bi.get("total_sent"),
+                               "balance_sats": bi["final_balance"], "balance_btc": bi["final_balance"] / 1e8,
+                               "tx_count": bi.get("n_tx", 0), "source": "blockchain.info"})
+        return json.dumps({"error": "echec mempool.space, blockstream, blockcypher, blockchair et blockchain.info"})
     cs = d.get("chain_stats", {})
     funded = cs.get("funded_txo_sum", 0)
     spent = cs.get("spent_txo_sum", 0)
