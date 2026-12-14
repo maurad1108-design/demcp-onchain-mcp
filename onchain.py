@@ -6,7 +6,7 @@ from mcp.server.fastmcp import FastMCP
 
 # Serveur MCP de lecture on-chain (adresses publiques uniquement)
 mcp = FastMCP("onchain-mcp", host="0.0.0.0", port=8080)
-USER_AGENT = "ONCHAIN-MCP/1.0"
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 # Adresses publiques de l'utilisateur (defauts, modifiables a l'appel)
 BTC_ADDRESSES = [
