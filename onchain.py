@@ -79,6 +79,23 @@ def denom_display(amount: float, denom: str) -> float:
     return amount / (10 ** exp)
 
 
+def denom_display_raw(amount_value: Any, denom: str) -> float:
+    """Conversion en unite affichable a partir de la valeur BRUTE du LCD.
+
+    Correctif du 14/12/2026 : le LCD Injective (Polkachu) emet parfois, pour de tres
+    petites recompenses, un montant NON ENTIER deja en unites affichables (ex.
+    '0.000043908678744562', observe sur le validateur injvaloper13v0s...). Les
+    montants normaux sont des chaines d'entiers en base (ex. '51368201358848730').
+    Regle : si la valeur contient un point decimal ou un exposant, elle est deja
+    affichable telle quelle, on ne divise PAS par 10^exp (evite la double
+    conversion 4.3e-05 -> 4.3e-23) ; sinon conversion habituelle.
+    """
+    s = str(amount_value)
+    if "." in s or "e" in s.lower():
+        return float(amount_value)
+    return denom_display(float(amount_value), denom)
+
+
 @mcp.tool()
 async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
     """Solde d'une adresse Bitcoin (mempool.space) : recus, depenses, solde en sats et BTC, nb de transactions."""
@@ -240,7 +257,7 @@ COSMOS_LCDS = {
     "cosmos": "https://cosmos-api.polkachu.com",
     "injective": "https://injective-api.polkachu.com",
     "akash": "https://akash-api.polkachu.com",
-    "osmosis": "https://osmosis-api.polkachu.com",
+    "osmosis": "https://osmos-api.polkachu.com",
 }
 
 COSMOS_TX_RPCS = {
@@ -271,7 +288,7 @@ async def get_cosmos_balances(chain: str = "injective", address: str = "") -> st
     for b in d.get("balances", []):
         amt = float(b.get("amount", 0))
         den = b.get("denom", "?")
-        rows.append({"denom": den, "raw": amt, "display": denom_display(amt, den)})
+        rows.append({"denom": den, "raw": amt, "display": denom_display_raw(b.get("amount", 0), den)})
     return json.dumps({"chain": chain.lower(), "address": addr, "balances": rows})
 
 
@@ -294,7 +311,7 @@ async def get_cosmos_staking(chain: str = "injective", address: str = "") -> str
         amt = float(bal.get("amount", 0))
         rows.append({"validator": dele.get("validator_address"),
                      "denom": bal.get("denom"), "raw": amt,
-                     "display": denom_display(amt, bal.get("denom", ""))})
+                     "display": denom_display_raw(bal.get("amount", 0), bal.get("denom", ""))})
     return json.dumps({"chain": chain.lower(), "address": addr, "delegations": rows})
 
 
@@ -316,7 +333,7 @@ async def get_cosmos_rewards(chain: str = "injective", address: str = "") -> str
         for x in r.get("reward", []):
             amt = float(x.get("amount", 0))
             per.append({"denom": x.get("denom"), "raw": amt,
-                        "display": denom_display(amt, x.get("denom", ""))})
+                        "display": denom_display_raw(x.get("amount", 0), x.get("denom", ""))})
         rows.append({"validator": r.get("validator_address"), "reward": per})
     return json.dumps({"chain": chain.lower(), "address": addr,
                        "rewards": rows, "total": d.get("total")})
@@ -339,7 +356,7 @@ STAKE_DEFAUT = "BuUXhuFKYrdpzziZf5uN2ccb16sYyqJiViNU2wFqyr7x,HMXHk3hQcduB2GUNPkM
 
 @mcp.tool()
 async def get_solana_stake(accounts: str = "") -> str:
-    """Soldes et délégations des comptes de staking Solana. accounts : adresses de stake accounts séparées par virgules ; vide = les deux comptes Overclock de l'utilisateur."""
+    """Soldes et délégations des comptes de staking Solana. accounts : adresses de stake accounts séparées par virgule ; vide = les deux comptes Overclock de l'utilisateur."""
     accs = [a.strip() for a in (accounts or STAKE_DEFAUT).split(",") if a.strip()]
     resultats = []
     for acc in accs:
@@ -393,7 +410,7 @@ async def get_solana_stake(accounts: str = "") -> str:
 # ------------------------------------------------------------------
 @mcp.tool()
 async def get_solana_transactions(address: str = SOL_ADDRESS, limit: int = 50, depuis: str = "") -> str:
-    """Transactions d'une adresse Solana (signatures, dates, statut) : les `limit` plus récentes, ou en remontant jusqu'à la date ISO `depuis` (pagination, max 5 pages)."""
+    """Transactions d'une adresse Solana (signatures, dates, statut) : les limit plus récentes, ou en remontant jusqu'à la date ISO depuis (pagination, max 5 pages)."""
     n = max(1, min(int(limit), 100))
     seuil = None
     if depuis:
@@ -447,7 +464,7 @@ async def get_solana_transactions(address: str = SOL_ADDRESS, limit: int = 50, d
 
 @mcp.tool()
 async def get_cosmos_transactions(chain: str = "injective", limit: int = 50, depuis: str = "") -> str:
-    """Transactions envoyées par l'adresse Cosmos de la chaîne (hash, date, statut) : les `limit` plus récentes, ou en remontant jusqu'à la date ISO `depuis` (pagination, max 5 pages)."""
+    """Transactions envoyées par l'adresse Cosmos de la chaîne (hash, date, statut) : les limit plus récentes, ou en remontant jusqu'à la date ISO depuis (pagination, max 5 pages)."""
     addr = COSMOS_ADDRESSES.get(chain.lower(), "")
     if not addr:
         return json.dumps({"error": "chaine inconnue"})
