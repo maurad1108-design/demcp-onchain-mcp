@@ -55,10 +55,10 @@ async def make_json_request(url: str, payload: dict[str, Any] | None = None) -> 
 
 async def make_json_request_raw(url: str) -> Any:
     """Comme make_json_request mais propage l'exception, pour diagnostiquer les echecs."""
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json",
-               "Content-Type": "application/json"}
-    async with httpx.AsyncClient() as client:
-        r = await client.get(url, headers=headers, timeout=60.0)
+    # GET nu : ni Content-Type ni Accept sur un GET (les API Esplora repondent
+    # 400 a un GET avec Content-Type: application/json), redirections suivies.
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        r = await client.get(url, headers={"User-Agent": USER_AGENT}, timeout=60.0)
         r.raise_for_status()
         return r.json()
 
