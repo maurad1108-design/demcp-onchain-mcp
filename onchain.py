@@ -95,7 +95,13 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
             return json.dumps({"address": address, "funded_sats": bi.get("total_received"), "spent_sats": bi.get("total_sent"),
                                "balance_sats": bi["final_balance"], "balance_btc": bi["final_balance"] / 1e8,
                                "tx_count": bi.get("n_tx", 0), "source": "blockchain.info"})
-        return json.dumps({"error": "echec mempool.space, blockstream, blockcypher, blockchair et blockchain.info"})
+        sc = await make_json_request(f"https://chain.so/api/v2/get_address_balance/BTC/{address}")
+        if sc and isinstance(sc, dict) and sc.get("status") == "success":
+            d = sc.get("data", {})
+            return json.dumps({"address": address, "funded_sats": None, "spent_sats": None,
+                               "balance_sats": d.get("confirmed_balance"), "balance_btc": d.get("confirmed_balance") / 1e8,
+                               "tx_count": None, "source": "sochain"})
+        return json.dumps({"error": "echec mempool.space, blockstream, blockcypher, blockchair, blockchain.info et sochain"})
     cs = d.get("chain_stats", {})
     funded = cs.get("funded_txo_sum", 0)
     spent = cs.get("spent_txo_sum", 0)
