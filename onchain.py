@@ -72,9 +72,19 @@ def denom_display(amount: float, denom: str) -> float:
 @mcp.tool()
 async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
     """Solde d'une adresse Bitcoin (mempool.space) : recus, depenses, solde en sats et BTC, nb de transactions."""
-    d = await make_json_request(f"https://mempool.space/api/address/{address}")
+    d = None
+    for base in ("https://mempool.space/api/address/", "https://blockstream.info/api/address/"):
+        d = await make_json_request(base + address)
+        if d and isinstance(d, dict) and "chain_stats" in d:
+            break
+        d = None
     if d is None:
-        return json.dumps({"error": "echec mempool.space"})
+        bc = await make_json_request(f"https://api.blockcypher.com/v1/btc/main/addrs/{address}/balance")
+        if bc and isinstance(bc, dict) and "final_balance" in bc:
+            return json.dumps({"address": address, "funded_sats": None, "spent_sats": None,
+                               "balance_sats": bc["final_balance"], "balance_btc": bc["final_balance"] / 1e8,
+                               "tx_count": bc.get("n_tx", 0), "source": "blockcypher"})
+        return json.dumps({"error": "echec mempool.space, blockstream et blockcypher"})
     cs = d.get("chain_stats", {})
     funded = cs.get("funded_txo_sum", 0)
     spent = cs.get("spent_txo_sum", 0)
