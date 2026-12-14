@@ -82,18 +82,23 @@ def denom_display(amount: float, denom: str) -> float:
 def denom_display_raw(amount_value: Any, denom: str) -> float:
     """Conversion en unite affichable a partir de la valeur BRUTE du LCD.
 
-    Correctif du 14/12/2026 : le LCD Injective (Polkachu) emet parfois, pour de tres
-    petites recompenses, un montant NON ENTIER deja en unites affichables (ex.
-    '0.000043908678744562', observe sur le validateur injvaloper13v0s...). Les
-    montants normaux sont des chaines d'entiers en base (ex. '51368201358848730').
-    Regle : si la valeur contient un point decimal ou un exposant, elle est deja
-    affichable telle quelle, on ne divise PAS par 10^exp (evite la double
-    conversion 4.3e-05 -> 4.3e-23) ; sinon conversion habituelle.
+    Correctif du 14/12/2026 (v2) : le LCD Injective (Polkachu) emet parfois, pour
+    de tres petites recompenses, un montant deja en unites affichables (ex.
+    '0.000043910090840694', observe sur le validateur injvaloper13v0s... ;
+    verifie sur le JSON brut : le total montre que le LCD lui-meme somme cette
+    valeur telle quelle). Les montants normaux sont de grands entiers en base
+    avec un vestige decimal (ex. '51417061559814060.000011002773845821').
+    Regle : si la valeur numerique est < 1 (pure decimale), elle est deja
+    affichable, on ne divise PAS par 10^exp (evite la double conversion
+    4.3e-05 -> 4.3e-23) ; sinon conversion habituelle par denom_display.
     """
-    s = str(amount_value)
-    if "." in s or "e" in s.lower():
-        return float(amount_value)
-    return denom_display(float(amount_value), denom)
+    try:
+        amt = float(amount_value)
+    except (TypeError, ValueError):
+        amt = 0.0
+    if abs(amt) < 1:
+        return amt
+    return denom_display(amt, denom)
 
 
 @mcp.tool()
