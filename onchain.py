@@ -73,35 +73,55 @@ def denom_display(amount: float, denom: str) -> float:
 async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
     """Solde d'une adresse Bitcoin (mempool.space) : recus, depenses, solde en sats et BTC, nb de transactions."""
     d = None
+    errs: list[str] = []
     for base in ("https://mempool.space/api/address/", "https://blockstream.info/api/address/"):
-        d = await make_json_request(base + address)
+        try:
+            d = await make_json_request(base + address)
+        except Exception as e:
+            errs.append(base.split("/")[2] + ": " + str(e)[:80])
         if d and isinstance(d, dict) and "chain_stats" in d:
             break
         d = None
     if d is None:
-        bc = await make_json_request(f"https://api.blockcypher.com/v1/btc/main/addrs/{address}/balance")
+        try:
+            bc = await make_json_request(f"https://api.blockcypher.com/v1/btc/main/addrs/{address}/balance")
+        except Exception as e:
+            bc = None
+            errs.append("blockcypher: " + str(e)[:80])
         if bc and isinstance(bc, dict) and "final_balance" in bc:
             return json.dumps({"address": address, "funded_sats": None, "spent_sats": None,
                                "balance_sats": bc["final_balance"], "balance_btc": bc["final_balance"] / 1e8,
                                "tx_count": bc.get("n_tx", 0), "source": "blockcypher"})
-        bc2 = await make_json_request(f"https://api.blockchair.com/bitcoin/dashboards/address/{address}")
+        try:
+            bc2 = await make_json_request(f"https://api.blockchair.com/bitcoin/dashboards/address/{address}")
+        except Exception as e:
+            bc2 = None
+            errs.append("blockchair: " + str(e)[:80])
         if bc2 and isinstance(bc2, dict) and bc2.get("data", {}).get(address):
             a = bc2["data"][address]["address"]
             return json.dumps({"address": address, "funded_sats": a.get("received"), "spent_sats": a.get("spent"),
                                "balance_sats": a.get("balance"), "balance_btc": a.get("balance", 0) / 1e8,
                                "tx_count": a.get("transaction_count"), "source": "blockchair"})
-        bi = await make_json_request(f"https://blockchain.info/rawaddr/{address}?limit=0")
+        try:
+            bi = await make_json_request(f"https://blockchain.info/rawaddr/{address}?limit=0")
+        except Exception as e:
+            bi = None
+            errs.append("blockchain.info: " + str(e)[:80])
         if bi and isinstance(bi, dict) and "final_balance" in bi:
             return json.dumps({"address": address, "funded_sats": bi.get("total_received"), "spent_sats": bi.get("total_sent"),
                                "balance_sats": bi["final_balance"], "balance_btc": bi["final_balance"] / 1e8,
                                "tx_count": bi.get("n_tx", 0), "source": "blockchain.info"})
-        sc = await make_json_request(f"https://chain.so/api/v2/get_address_balance/BTC/{address}")
+        try:
+            sc = await make_json_request(f"https://chain.so/api/v2/get_address_balance/BTC/{address}")
+        except Exception as e:
+            sc = None
+            errs.append("sochain: " + str(e)[:80])
         if sc and isinstance(sc, dict) and sc.get("status") == "success":
             d = sc.get("data", {})
             return json.dumps({"address": address, "funded_sats": None, "spent_sats": None,
                                "balance_sats": d.get("confirmed_balance"), "balance_btc": d.get("confirmed_balance") / 1e8,
                                "tx_count": None, "source": "sochain"})
-        return json.dumps({"error": "echec mempool.space, blockstream, blockcypher, blockchair, blockchain.info et sochain"})
+        return json.dumps({"error": "echec toutes API BTC", "detail": errs})
     cs = d.get("chain_stats", {})
     funded = cs.get("funded_txo_sum", 0)
     spent = cs.get("spent_txo_sum", 0)
