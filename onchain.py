@@ -31,36 +31,50 @@ EVM_RPCS = {
     "arbitrum": "https://arbitrum-one-rpc.publicnode.com",
     "optimism": "https://optimism-rpc.publicnode.com",
     "polygon": "https://polygon-bor-rpc.publicnode.com",
+    "base": "https://base-rpc.publicnode.com",
+    "blast": "https://blast-rpc.publicnode.com",
+    "linea": "https://linea-rpc.publicnode.com",
+    "mantle": "https://mantle-rpc.publicnode.com",
 }
 SOLANA_RPC = "https://solana-rpc.publicnode.com"
 DENOM_EXPONENTS = {"inj": 18, "uatom": 6, "uinj": 18, "uakt": 6, "uosmo": 6, "ugrt": 18, "aakt": 18}
+
+# Client HTTP global reutilise (evite de recreer un AsyncClient par requete).
+# Correctif 15/12/2026 : un seul pool de connexions pour toutes les requetes.
+_http_client: httpx.AsyncClient | None = None
+
+async def _get_client() -> httpx.AsyncClient:
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
+    return _http_client
 
 
 async def make_json_request(url: str, payload: dict[str, Any] | None = None) -> Any:
     """Requete GET (payload=None) ou POST JSON, avec gestion d'erreur."""
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json",
                "Content-Type": "application/json"}
-    async with httpx.AsyncClient() as client:
-        try:
-            if payload is None:
-                r = await client.get(url, headers=headers, timeout=60.0)
-            else:
-                r = await client.post(url, headers=headers, json=payload, timeout=60.0)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:
-            print(f"Error requesting {url}: {e}")
-            return None
+    client = await _get_client()
+    try:
+        if payload is None:
+            r = await client.get(url, headers=headers)
+        else:
+            r = await client.post(url, headers=headers, json=payload)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:
+        print(f"Error requesting {url}: {e}")
+        return None
 
 
 async def make_json_request_raw(url: str) -> Any:
     """Comme make_json_request mais propage l'exception, pour diagnostiquer les echecs."""
     # GET nu : ni Content-Type ni Accept sur un GET (les API Esplora repondent
     # 400 a un GET avec Content-Type: application/json), redirections suivies.
-    async with httpx.AsyncClient(follow_redirects=True) as client:
-        r = await client.get(url, headers={"User-Agent": USER_AGENT}, timeout=60.0)
-        r.raise_for_status()
-        return r.json()
+    client = await _get_client()
+    r = await client.get(url, headers={"User-Agent": USER_AGENT})
+    r.raise_for_status()
+    return r.json()
 
 
 async def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
@@ -165,12 +179,19 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
 
 @mcp.tool()
 async def get_btc_portfolio() -> str:
-    """Solde consolide des six adresses Bitcoin de l'utilisateur (sats, BTC, par adresse)."""
+    """Solde consolide des six adresses Bitcoin de l'utilisateur (sats, BTC, par adresse).
+    Avec fallback sur blockstream.info si mempool.space est indisponible."""
     rows, total = [], 0
     for a in BTC_ADDRESSES:
         d = await make_json_request(f"https://mempool.space/api/address/{a}")
         if d is None:
-            rows.append({"address": a, "error": "echec"})
+            # Fallback blockstream.info (meme schema chain_stats)
+            try:
+                d = await make_json_request_raw(f"https://blockstream.info/api/address/{a}")
+            except Exception:
+                d = None
+        if d is None:
+            rows.append({"address": a, "error": "echec mempool.space et blockstream.info"})
             continue
         cs = d.get("chain_stats", {})
         bal = cs.get("funded_txo_sum", 0) - cs.get("spent_txo_sum", 0)
@@ -370,10 +391,10 @@ async def get_solana_stake(accounts: str = "") -> str:
         erreurs = []
         for rpc in SOL_RPCS_STAKE:
             try:
-                async with httpx.AsyncClient(timeout=20) as c:
-                    resp = await c.post(rpc, json=payload)
-                    resp.raise_for_status()
-                    body = resp.json()
+                client = await _get_client()
+                resp = await client.post(rpc, json=payload)
+                resp.raise_for_status()
+                body = resp.json()
                 if "error" in body:
                     erreurs.append(f"{rpc}: {body['error']}")
                     continue
@@ -433,10 +454,10 @@ async def get_solana_transactions(address: str = SOL_ADDRESS, limit: int = 50, d
         lot = []
         for rpc in SOL_RPCS_STAKE:
             try:
-                async with httpx.AsyncClient(timeout=20) as c:
-                    resp = await c.post(rpc, json=payload)
-                    resp.raise_for_status()
-                    body = resp.json()
+                client = await _get_client()
+                resp = await client.post(rpc, json=payload)
+                resp.raise_for_status()
+                body = resp.json()
                 if "error" in body:
                     erreurs.append(f"{rpc}: {body['error']}")
                     continue
