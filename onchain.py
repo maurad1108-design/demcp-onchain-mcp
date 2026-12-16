@@ -90,6 +90,12 @@ async def make_json_request_raw(url: str) -> Any:
     return r.json()
 
 
+# Chain IDs Etherscan V2 (multichain) pour fallback quand tous les RPC sont morts
+ETHERSCAN_V2_CHAINIDS = {
+    "ethereum": 1, "bnb": 56, "arbitrum": 42161, "optimism": 10,
+    "polygon": 137, "base": 8453, "blast": 81457, "linea": 59144, "mantle": 5000,
+}
+
 async def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
     urls = [EVM_RPCS.get(chain.lower())] + EVM_RPCS_FALLBACK.get(chain.lower(), [])
     for url in urls:
@@ -99,6 +105,15 @@ async def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
                                             "method": method, "params": params})
         if data and "result" in data:
             return data["result"]
+    # Dernier recours : API Etherscan V2 (multichain, couvre Blast chainid 81457)
+    # Fonctionne uniquement pour eth_getBalance
+    if method == "eth_getBalance" and chain.lower() in ETHERSCAN_V2_CHAINIDS:
+        cid = ETHERSCAN_V2_CHAINIDS[chain.lower()]
+        addr = params[0]
+        d = await make_json_request(
+            f"https://api.etherscan.io/v2/api?chainid={cid}&module=account&action=balance&address={addr}&tag=latest")
+        if d and d.get("status") == "1" and d.get("result"):
+            return hex(int(d["result"]))
     return None
 
 
