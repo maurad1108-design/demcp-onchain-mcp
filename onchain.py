@@ -38,7 +38,14 @@ EVM_RPCS = {
 }
 # Fallbacks par chain si le RPC primaire est mort ou rate-limite
 EVM_RPCS_FALLBACK = {
-    "blast": ["https://blast-rpc.publicnode.com", "https://blastl2-mainnet.public.blastapi.io"],
+    "blast": [
+        "https://blast-rpc.publicnode.com",
+        "https://blastl2-mainnet.public.blastapi.io",
+        "https://blast.api.onfinality.io/public",
+        "https://1rpc.io/blast",
+        "https://blast.din.dev/rpc",
+        "https://blast.rpc.thirdweb.com",
+    ],
     "base": ["https://base.publicnode.com", "https://mainnet.base.org"],
     "mantle": ["https://mantle.publicnode.com", "https://rpc.mantle.xyz"],
 }
