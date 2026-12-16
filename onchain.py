@@ -105,15 +105,21 @@ async def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
                                             "method": method, "params": params})
         if data and "result" in data:
             return data["result"]
-    # Dernier recours : API Etherscan V2 (multichain, couvre Blast chainid 81457)
-    # Fonctionne uniquement pour eth_getBalance
-    if method == "eth_getBalance" and chain.lower() in ETHERSCAN_V2_CHAINIDS:
-        cid = ETHERSCAN_V2_CHAINIDS[chain.lower()]
+    # Dernier recours : explorateurs Etherscan-like (pas de cle API requise, rate-limite par IP)
+    # Blastscan couvre Blast nativement, Etherscan V2 couvre toutes les chains (chainid)
+    if method == "eth_getBalance":
         addr = params[0]
-        d = await make_json_request(
-            f"https://api.etherscan.io/v2/api?chainid={cid}&module=account&action=balance&address={addr}&tag=latest")
-        if d and d.get("status") == "1" and d.get("result"):
-            return hex(int(d["result"]))
+        explorers = []
+        if chain.lower() == "blast":
+            explorers.append("https://api.blastscan.io/api")
+        if chain.lower() in ETHERSCAN_V2_CHAINIDS:
+            explorers.append(f"https://api.etherscan.io/v2/api?chainid={ETHERSCAN_V2_CHAINIDS[chain.lower()]}")
+        for base in explorers:
+            sep = "&" if "?" in base else "?"
+            d = await make_json_request(
+                f"{base}{sep}module=account&action=balance&address={addr}&tag=latest")
+            if d and d.get("status") == "1" and d.get("result"):
+                return hex(int(d["result"]))
     return None
 
 
