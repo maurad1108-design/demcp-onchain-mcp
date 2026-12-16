@@ -32,9 +32,15 @@ EVM_RPCS = {
     "optimism": "https://optimism-rpc.publicnode.com",
     "polygon": "https://polygon-bor-rpc.publicnode.com",
     "base": "https://base-rpc.publicnode.com",
-    "blast": "https://blast-rpc.publicnode.com",
+    "blast": "https://rpc.blast.io",
     "linea": "https://linea-rpc.publicnode.com",
     "mantle": "https://mantle-rpc.publicnode.com",
+}
+# Fallbacks par chain si le RPC primaire est mort ou rate-limite
+EVM_RPCS_FALLBACK = {
+    "blast": ["https://blast-rpc.publicnode.com", "https://blastl2-mainnet.public.blastapi.io"],
+    "base": ["https://base.publicnode.com", "https://mainnet.base.org"],
+    "mantle": ["https://mantle.publicnode.com", "https://rpc.mantle.xyz"],
 }
 SOLANA_RPC = "https://solana-rpc.publicnode.com"
 DENOM_EXPONENTS = {"inj": 18, "uatom": 6, "uinj": 18, "uakt": 6, "uosmo": 6, "ugrt": 18, "aakt": 18}
@@ -78,13 +84,14 @@ async def make_json_request_raw(url: str) -> Any:
 
 
 async def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
-    url = EVM_RPCS.get(chain.lower())
-    if not url:
-        return None
-    data = await make_json_request(url, {"jsonrpc": "2.0", "id": 1,
-                                        "method": method, "params": params})
-    if data and "result" in data:
-        return data["result"]
+    urls = [EVM_RPCS.get(chain.lower())] + EVM_RPCS_FALLBACK.get(chain.lower(), [])
+    for url in urls:
+        if not url:
+            continue
+        data = await make_json_request(url, {"jsonrpc": "2.0", "id": 1,
+                                            "method": method, "params": params})
+        if data and "result" in data:
+            return data["result"]
     return None
 
 
@@ -202,7 +209,7 @@ async def get_btc_portfolio() -> str:
 
 @mcp.tool()
 async def get_evm_native(chain: str = "arbitrum", address: str = EVM_ADDRESS) -> str:
-    """Solde natif (ETH, BNB...) d'une adresse. chain : ethereum, bnb, arbitrum, optimism, polygon."""
+    """Solde natif (ETH, BNB...) d'une adresse. chain : ethereum, bnb, arbitrum, optimism, polygon, base, blast, linea, mantle."""
     r = await evm_rpc(chain, "eth_getBalance", [address, "latest"])
     if r is None:
         return json.dumps({"error": f"echec RPC {chain}"})
