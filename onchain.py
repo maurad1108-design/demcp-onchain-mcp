@@ -240,7 +240,10 @@ async def get_evm_native(chain: str = "arbitrum", address: str = EVM_ADDRESS) ->
     """Solde natif (ETH, BNB...) d'une adresse. chain : ethereum, bnb, arbitrum, optimism, polygon, base, blast, linea, mantle."""
     r = await evm_rpc(chain, "eth_getBalance", [address, "latest"])
     if r is None:
-        return json.dumps({"error": f"echec RPC {chain}"})
+        hint = ""
+        if chain.lower() == "blast":
+            hint = " Tous les RPC Blast sont saturés : utiliser etherscan_e1e5.get_native_balance(chain='blast') à la place."
+        return json.dumps({"error": f"echec RPC {chain}", "hint": hint.strip()} if hint else {"error": f"echec RPC {chain}"})
     wei = int(r, 16)
     return json.dumps({"chain": chain.lower(), "address": address,
                        "wei": wei, "native": wei / 1e18})
