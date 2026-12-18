@@ -1,5 +1,6 @@
 from typing import Any
 import asyncio
+import os
 import httpx
 import json
 from datetime import datetime, timezone
@@ -10,14 +11,18 @@ mcp = FastMCP("onchain-mcp", host="0.0.0.0", port=8080)
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 # Adresses publiques de l'utilisateur (defauts, modifiables a l'appel)
-BTC_ADDRESSES = [
+_BTC_DEFAULT = [
     "bc1q3jwme9rfgqu3k4qs8a5evn62n7egdv3nsec7rw",
     "bc1q0ust40s3x3wxj93cka8wuflxen9llhah0f4gjk",
     "bc1qq868073jsn0qr4p9qq9399zvj4l92k2fxlw254",
     "bc1q5gdcq6d247h9vj3twvesmhd2e5al9u92lyd2ua",
     "bc1q46unek2fhrtkxx3s73wsqdlzg4sz0m47x9wtwm",
     "bc1qrdgpxcmmc2mlrqh0j47yyqm6jc4r48ykanh7tc",
+    "bc1ql0upnlw8ske930w38q0hmpjqqxkt50te3gtntv",
+    "bc1qltc4euulhsuv8gpldgjnsctfm7wjfjxhmpwhz8",
 ]
+# Liste surchargeable sans re-deploiement : env BTC_ADDRESSES_CSV (adresses separees par virgules)
+BTC_ADDRESSES = [a.strip() for a in os.environ.get("BTC_ADDRESSES_CSV", "").split(",") if a.strip()] or _BTC_DEFAULT
 EVM_ADDRESS = "0x706Fc968E67F4f3ef91ffE96cD3d5218100f4668"
 SOL_ADDRESS = "ALhXrgu5C8ijTK1m5UgFbZDD4kqrUawjHB3A1rYYVWCr"
 COSMOS_ADDRESSES = {
@@ -300,7 +305,11 @@ async def get_solana_tokens(address: str = SOL_ADDRESS) -> str:
             "https://api.mainnet-beta.solana.com",
             "https://solana.public-rpc.com",
             "https://solana.api.onfinality.io/public",
-            "https://rpc.ankr.com/solana"]
+            "https://rpc.ankr.com/solana",
+            "https://solana.drpc.org"]
+    helius = os.environ.get("HELIUS_API_KEY", "")
+    if helius:
+        rpcs.insert(0, f"https://mainnet.helius-rpc.com/?api-key={helius}")
     payload = {"jsonrpc": "2.0", "id": 1,
                "method": "getTokenAccountsByOwner",
                "params": [address,
