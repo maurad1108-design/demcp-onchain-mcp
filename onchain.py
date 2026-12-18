@@ -750,14 +750,20 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
     # 1) NodeReal nr_getAssetTransfers
     if NODEREAL_API_KEY:
         try:
+            # fromBlock/toBlock en hexa requis ("latest" provoque une erreur 0% success)
+            blk_req = await make_json_request(
+                f"https://bsc-mainnet.nodereal.io/v1/{NODEREAL_API_KEY}",
+                {"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []})
+            blk = int(blk_req["result"], 16) if blk_req and "result" in blk_req else 0
             d = await make_json_request(
                 f"https://bsc-mainnet.nodereal.io/v1/{NODEREAL_API_KEY}",
                 {"jsonrpc": "2.0", "id": 1, "method": "nr_getAssetTransfers",
-                 "params": [{"fromBlock": "latest", "category": ["external", "erc20"],
+                 "params": [{"fromBlock": hex(max(0, blk - 500000)), "toBlock": "latest",
+                             "category": ["external", "erc20"],
                              "withMetadata": False, "excludeZeroValue": True,
                              "page": 1, "limit": n,
                              "contract": ASTER_CONTRACT,
-                             "from": address.lower()}]})
+                             "from": address.lower(), "to": address.lower()}]})
             if d and "result" in d:
                 rows = [{"hash": t.get("hash"), "from": t.get("from"), "to": t.get("to"),
                          "value": t.get("value"), "contract": t.get("contract"),
