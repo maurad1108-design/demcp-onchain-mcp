@@ -636,6 +636,7 @@ async def get_btc_transactions(address: str = BTC_ADDRESSES[0]) -> str:
 
 
 import os as _os
+import traceback as _tb
 NODEREAL_API_KEY = _os.environ.get("NODEREAL_API_KEY", "")
 HYPE_ADDRESS = "0x706Fc968E67F4f3ef91ffE96cD3d5218100f4668"  # = EVM_ADDRESS (wallet HyperEVM)
 ASTER_CONTRACT = "0x000Ae314E2A2172a039B26378814C252734f556A"  # contrat ASTER (BNB Chain)
@@ -778,6 +779,8 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
                 seen = set()
                 rows = []
                 for t in all_rows:
+                    if not isinstance(t, dict):
+                        continue
                     if t.get("hash") in seen:
                         continue
                     seen.add(t.get("hash"))
@@ -786,8 +789,8 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
                                  "time": t.get("blockTimestamp")})
                 return json.dumps({"chain": "bnb", "address": address, "count": len(rows[:n]),
                                    "transactions": rows[:n], "source": "nodereal nr_getAssetTransfers"})
-        except Exception as e:
-            nr_error = str(e)[:200]
+        except Exception:
+            nr_error = _tb.format_exc()[-300:]
     # 2) Fallback sans cle : eth_getLogs Transfer (entrants topic2 ET sortants topic1)
     #    sur le contrat ASTER via PublicNode, plage 100k blocs, filtre client des 2 sens.
     try:
