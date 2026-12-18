@@ -764,6 +764,7 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
                     f"https://bsc-mainnet.nodereal.io/v1/{NODEREAL_API_KEY}",
                     {"jsonrpc": "2.0", "id": 1, "method": "nr_getAssetTransfers",
                      "params": [{"fromBlock": hex(max(0, blk - 500000)),
+                                 "toBlock": hex(max(0, blk - 100)),
                                  "category": ["external", "20"],
                                  "withMetadata": False, "excludeZeroValue": True,
                                  "page": 1, "limit": n,
