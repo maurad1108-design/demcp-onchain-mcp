@@ -763,7 +763,7 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
                 d = await make_json_request(
                     f"https://bsc-mainnet.nodereal.io/v1/{NODEREAL_API_KEY}",
                     {"jsonrpc": "2.0", "id": 1, "method": "nr_getAssetTransfers",
-                     "params": [{"fromBlock": hex(max(0, blk - 500000)), "toBlock": "latest",
+                     "params": [{"fromBlock": hex(max(0, blk - 500000)), "toBlock": hex(blk),
                                  "category": ["external", "20"],
                                  "withMetadata": False, "excludeZeroValue": True,
                                  "page": 1, "limit": n,
@@ -801,7 +801,7 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
             topics[topic_pos] = topic_addr
             d = await make_json_request("https://bsc-rpc.publicnode.com",
                                         {"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs",
-                                         "params": [{"fromBlock": hex(max(0, blk - 500000)), "toBlock": "latest",
+                                         "params": [{"fromBlock": hex(max(0, blk - 500000)), "toBlock": hex(blk),
                                                      "address": ASTER_CONTRACT, "topics": topics}]})
             if isinstance(d, dict):
                 logs.extend(d.get("result") or [])
