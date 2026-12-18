@@ -650,7 +650,7 @@ async def get_hype_balance(address: str = HYPE_ADDRESS) -> str:
     low = address.lower()  # l'API Hyperliquid exige l'adresse en minuscules (checksum refuse)
     # 1) HYPE natif via RPC public HyperEVM
     try:
-        d = await make_json_request("https://rpc.hyperliquid.xyz/eth",
+        d = await make_json_request("https://rpc.hyperliquid.xyz/evm",
                                     {"jsonrpc": "2.0", "id": 1, "method": "eth_getBalance",
                                      "params": [low, "latest"]})
         if d and "result" in d:
@@ -666,6 +666,8 @@ async def get_hype_balance(address: str = HYPE_ADDRESS) -> str:
         bals = [{"coin": b.get("coin"), "total": b.get("total")}
                 for b in (d or {}).get("balances", []) if float(b.get("total", 0)) > 0]
         out["hl_spot"] = bals
+        if d is None:
+            out["hl_spot_error"] = "api.hyperliquid.xyz indisponible"
     except Exception as e:
         out["hl_spot_error"] = str(e)[:100]
     # 3) Positions perps (clearinghouseState)
@@ -680,8 +682,12 @@ async def get_hype_balance(address: str = HYPE_ADDRESS) -> str:
                             "entry": p.get("entryPx"), "upnl": p.get("unrealizedPnl")})
         out["hl_perps"] = pos
         out["hl_account_value"] = (d or {}).get("marginSummary", {}).get("accountValue")
+        if d is None:
+            out["hl_perps_error"] = "api.hyperliquid.xyz indisponible"
     except Exception as e:
         out["hl_perps_error"] = str(e)[:100]
+    if "hype_native" not in out and not out.get("hl_spot") and not out.get("hl_perps"):
+        out["warning"] = "aucune donnee HYPE — verifier l'adresse et la dispo des RPC/API"
     return json.dumps(out)
 
 
@@ -700,7 +706,29 @@ async def get_optimism_transactions(address: str = EVM_ADDRESS, limit: int = 25)
             break
         d = None
     if not isinstance(d, dict):
-        return json.dumps({"error": "blockscout optimism indisponible (2 hosts testes)", "chain": "optimism"})
+        # Fallback : RPC public Optimism + eth_getLogs Transfer sur le contrat SNX (in+out)
+        try:
+            SNX_OP = "0x8700daec35af8ff88c16bdf0418774cb3d7599b4"
+            rpc = "https://mainnet.optimism.io"
+            latest = await make_json_request(rpc, {"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []})
+            blk = int(latest["result"], 16)
+            taddr = "0x" + "0" * 24 + address.lower().replace("0x", "")
+            sig = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+            logs = []
+            for pos in (1, 2):
+                topics = [sig, None, None]
+                topics[pos] = taddr
+                r = await make_json_request(rpc, {"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs",
+                    "params": [{"fromBlock": hex(max(0, blk - 200000)), "toBlock": "latest",
+                                "address": SNX_OP, "topics": topics}]})
+                if isinstance(r, dict):
+                    logs.extend(r.get("result") or [])
+            rows = [{"hash": lg.get("transactionHash"), "block": lg.get("blockNumber"),
+                     "value_raw": lg.get("data")} for lg in logs][:n]
+            return json.dumps({"chain": "optimism", "address": address, "count": len(rows),
+                               "transactions": rows, "source": "optimism RPC eth_getLogs SNX (blockscout down)"})
+        except Exception as e:
+            return json.dumps({"error": f"blockscout down + RPC optimism echoue ({str(e)[:100]})", "chain": "optimism"})
     rows = []
     for tx in (d.get("items") or [])[:n]:
         rows.append({"hash": tx.get("hash"),
@@ -752,7 +780,7 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
             topics[topic_pos] = topic_addr
             d = await make_json_request("https://bsc-rpc.publicnode.com",
                                         {"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs",
-                                         "params": [{"fromBlock": hex(max(0, blk - 100000)), "toBlock": "latest",
+                                         "params": [{"fromBlock": hex(max(0, blk - 500000)), "toBlock": "latest",
                                                      "address": ASTER_CONTRACT, "topics": topics}]})
             if isinstance(d, dict):
                 logs.extend(d.get("result") or [])
