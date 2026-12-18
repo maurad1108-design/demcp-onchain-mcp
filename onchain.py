@@ -1,4 +1,5 @@
 from typing import Any
+import asyncio
 import httpx
 import json
 from datetime import datetime, timezone
@@ -59,7 +60,7 @@ _http_client: httpx.AsyncClient | None = None
 async def _get_client() -> httpx.AsyncClient:
     global _http_client
     if _http_client is None or _http_client.is_closed:
-        _http_client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
+        _http_client = httpx.AsyncClient(timeout=12.0, follow_redirects=True)
     return _http_client
 
 
@@ -216,22 +217,28 @@ async def get_btc(address: str = BTC_ADDRESSES[0]) -> str:
 async def get_btc_portfolio() -> str:
     """Solde consolide des six adresses Bitcoin de l'utilisateur (sats, BTC, par adresse).
     Avec fallback sur blockstream.info si mempool.space est indisponible."""
-    rows, total = [], 0
-    for a in BTC_ADDRESSES:
-        d = await make_json_request(f"https://mempool.space/api/address/{a}")
-        if d is None:
-            # Fallback blockstream.info (meme schema chain_stats)
+    async def one_addr(a: str) -> dict:
+        # Fournisseurs en parallele, 1er succes gagne (jamais de blocage 120 s :
+        # timeout client 12 s, repli blockstream declenche en meme temps).
+        async def via(base: str, raw: bool = False):
             try:
-                d = await make_json_request_raw(f"https://blockstream.info/api/address/{a}")
+                if raw:
+                    return await make_json_request_raw(f"{base}/api/address/{a}")
+                return await make_json_request(f"{base}/api/address/{a}")
             except Exception:
-                d = None
+                return None
+        res = await asyncio.gather(
+            via("https://mempool.space/api".replace("/api", "")),
+            via("https://blockstream.info", raw=True),
+            return_exceptions=True)
+        d = next((r for r in res if isinstance(r, dict)), None)
         if d is None:
-            rows.append({"address": a, "error": "echec mempool.space et blockstream.info"})
-            continue
+            return {"address": a, "error": "echec mempool.space et blockstream.info"}
         cs = d.get("chain_stats", {})
         bal = cs.get("funded_txo_sum", 0) - cs.get("spent_txo_sum", 0)
-        total += bal
-        rows.append({"address": a, "balance_sats": bal, "tx_count": cs.get("tx_count", 0)})
+        return {"address": a, "balance_sats": bal, "tx_count": cs.get("tx_count", 0)}
+    rows = await asyncio.gather(*(one_addr(a) for a in BTC_ADDRESSES))
+    total = sum(r.get("balance_sats", 0) for r in rows)
     return json.dumps({"addresses": rows, "total_sats": total, "total_btc": total / 1e8})
 
 
@@ -291,16 +298,28 @@ async def get_solana_tokens(address: str = SOL_ADDRESS) -> str:
     """Tokens SPL detenus par une adresse (mint, quantite), hors soldes nuls."""
     rpcs = ["https://solana-rpc.publicnode.com",
             "https://api.mainnet-beta.solana.com",
-            "https://solana.public-rpc.com"]
+            "https://solana.public-rpc.com",
+            "https://solana.api.onfinality.io/public",
+            "https://rpc.ankr.com/solana"]
     payload = {"jsonrpc": "2.0", "id": 1,
                "method": "getTokenAccountsByOwner",
                "params": [address,
                           {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},
                           {"encoding": "jsonParsed"}]}
+    async def try_rpc(rpc: str):
+        try:
+            return rpc, await asyncio.wait_for(make_json_request(rpc, payload), timeout=8)
+        except Exception as e:
+            return rpc, None
+    results = await asyncio.gather(*(try_rpc(r) for r in rpcs))
     errs = []
-    for rpc in rpcs:
-        d = await make_json_request(rpc, payload)
-        if d and "result" in d:
+    d = None
+    for rpc, resp in results:
+        if resp and "result" in resp:
+            d = resp
+            break
+        errs.append(rpc + " : " + ("pas de reponse" if resp is None else json.dumps(resp.get("error", resp))[:120]))
+    if d:
             rows = []
             for acc in d["result"].get("value", []):
                 info = acc.get("account", {}).get("data", {}).get("parsed", {}).get("info", {})
@@ -310,11 +329,7 @@ async def get_solana_tokens(address: str = SOL_ADDRESS) -> str:
                 if amt:
                     rows.append({"mint": mint, "amount": amt, "decimals": ta.get("decimals")})
             return json.dumps({"address": address, "tokens": rows[:30]})
-        if d and "error" in d:
-            errs.append(rpc + " : " + json.dumps(d["error"])[:120])
-        else:
-            errs.append(rpc + " : pas de reponse")
-    return json.dumps({"error": "echec RPC solana", "details": errs})
+    return json.dumps({"error": "echec RPC solana (5 RPC, timeout 8 s chacun)", "details": errs})
 
 
 COSMOS_LCDS = {
@@ -618,6 +633,122 @@ async def get_btc_transactions(address: str = BTC_ADDRESSES[0]) -> str:
                      "statut": "confirme" if tx.get("status", {}).get("confirmed") else "non confirme"})
     return json.dumps({"address": address, "nb": len(rows), "transactions": rows,
                        "source": "mempool.space, /address/txs"})
+
+
+import os as _os
+NODEREAL_API_KEY = _os.environ.get("NODEREAL_API_KEY", "")
+HYPE_ADDRESS = "0x706Fc968E67F4f3ef91ffE96cD3d5218100f4668"  # = EVM_ADDRESS (wallet HyperEVM)
+ASTER_CONTRACT = "0x6B175474E89094C44Da98b954EedeAC495271d0F"  # placeholder, remplace par le contrat ASTER reel
+
+
+@mcp.tool()
+async def get_hype_balance(address: str = HYPE_ADDRESS) -> str:
+    """Soldes Hyperliquid/HyperEVM (chain 999) d'une adresse : HYPE natif (RPC public
+    rpc.hyperliquid.xyz/eth, eth_getBalance) + soldes spot/perps via api.hyperliquid.xyz
+    (POST /info, sans cle). Remplace la lecture web hyperevmscan.io dans l'audit."""
+    out = {"address": address}
+    # 1) HYPE natif via RPC public HyperEVM
+    try:
+        d = await make_json_request("https://rpc.hyperliquid.xyz/eth",
+                                    {"jsonrpc": "2.0", "id": 1, "method": "eth_getBalance",
+                                     "params": [address, "latest"]})
+        if d and "result" in d:
+            out["hype_native"] = int(d["result"], 16) / 1e18
+    except Exception as e:
+        out["hype_native_error"] = str(e)[:100]
+    # 2) Soldes spot Hyperliquid (spotClearinghouseState)
+    try:
+        d = await make_json_request("https://api.hyperliquid.xyz/info",
+                                    {"type": "spotClearinghouseState", "user": address})
+        bals = [{"coin": b.get("coin"), "total": b.get("total")}
+                for b in (d or {}).get("balances", []) if float(b.get("total", 0)) > 0]
+        out["hl_spot"] = bals
+    except Exception as e:
+        out["hl_spot_error"] = str(e)[:100]
+    # 3) Positions perps (clearinghouseState)
+    try:
+        d = await make_json_request("https://api.hyperliquid.xyz/info",
+                                    {"type": "clearinghouseState", "user": address})
+        pos = []
+        for ap in (d or {}).get("assetPositions", []):
+            p = ap.get("position", {})
+            if float(p.get("szi", 0)) != 0:
+                pos.append({"coin": p.get("coin"), "size": p.get("szi"),
+                            "entry": p.get("entryPx"), "upnl": p.get("unrealizedPnl")})
+        out["hl_perps"] = pos
+        out["hl_account_value"] = (d or {}).get("marginSummary", {}).get("accountValue")
+    except Exception as e:
+        out["hl_perps_error"] = str(e)[:100]
+    return json.dumps(out)
+
+
+@mcp.tool()
+async def get_optimism_transactions(address: str = EVM_ADDRESS, limit: int = 25) -> str:
+    """Transactions recentes d'une adresse sur Optimism (chain 10) via Blockscout public
+    optimism.blockscout.com (API REST gratuite, sans cle). Detection de mouvements SNX."""
+    n = max(1, min(100, int(limit)))
+    url = f"https://optimism.blockscout.com/api/v2/addresses/{address}/transactions?limit={n}"
+    d = await make_json_request(url)
+    if not isinstance(d, dict):
+        return json.dumps({"error": "blockscout optimism indisponible", "chain": "optimism"})
+    rows = []
+    for tx in (d.get("items") or [])[:n]:
+        rows.append({"hash": tx.get("hash"),
+                     "time": tx.get("timestamp"),
+                     "from": tx.get("from", {}).get("hash"),
+                     "to": tx.get("to", {}).get("hash"),
+                     "value_wei": tx.get("value"),
+                     "method": tx.get("method")})
+    return json.dumps({"chain": "optimism", "address": address, "count": len(rows),
+                       "transactions": rows, "source": "optimism.blockscout.com"})
+
+
+@mcp.tool()
+async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
+    """Transferts (externes + ERC20) d'une adresse sur BNB Chain (56) via NodeReal MegaNode
+    (cle NODEREAL_API_KEY cote Render, methode nr_getAssetTransfers). Repli sans cle :
+    PublicNode bsc-rpc.publicnode.com + eth_getLogs sur le contrat ASTER (Transfer)."""
+    n = max(1, min(100, int(limit)))
+    # 1) NodeReal nr_getAssetTransfers
+    if NODEREAL_API_KEY:
+        try:
+            d = await make_json_request(
+                f"https://bsc-mainnet.nodereal.io/v1/{NODEREAL_API_KEY}",
+                {"jsonrpc": "2.0", "id": 1, "method": "nr_getAssetTransfers",
+                 "params": [{"fromBlock": "latest", "category": ["external", "erc20"],
+                             "withMetadata": False, "excludeZeroValue": True,
+                             "page": 1, "limit": n,
+                             "contract": ASTER_CONTRACT,
+                             "from": address.lower()}]})
+            if d and "result" in d:
+                rows = [{"hash": t.get("hash"), "from": t.get("from"), "to": t.get("to"),
+                         "value": t.get("value"), "contract": t.get("contract"),
+                         "time": t.get("blockTimestamp")} for t in d["result"]][:n]
+                return json.dumps({"chain": "bnb", "address": address, "count": len(rows),
+                                   "transactions": rows, "source": "nodereal nr_getAssetTransfers"})
+        except Exception as e:
+            err_nr = str(e)[:100]
+    # 2) Fallback sans cle : eth_getLogs Transfer sur le contrat ASTER via PublicNode
+    try:
+        latest = await make_json_request("https://bsc-rpc.publicnode.com",
+                                         {"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []})
+        blk = int(latest["result"], 16)
+        topic_addr = "0x" + "0" * 24 + address.lower().replace("0x", "")
+        d = await make_json_request("https://bsc-rpc.publicnode.com",
+                                    {"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs",
+                                     "params": [{"fromBlock": hex(max(0, blk - 20000)), "toBlock": "latest",
+                                                 "address": ASTER_CONTRACT,
+                                                 "topics": ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                                                            None, topic_addr]}]})
+        rows = []
+        for lg in (d.get("result") or [])[:n]:
+            rows.append({"hash": lg.get("transactionHash"), "block": lg.get("blockNumber"),
+                         "value_raw": lg.get("data")})
+        return json.dumps({"chain": "bnb", "address": address, "count": len(rows),
+                           "transactions": rows, "source": "publicnode eth_getLogs ASTER"})
+    except Exception as e:
+        return json.dumps({"error": f"BNB: NodeReal et PublicNode echoues ({str(e)[:100]})",
+                           "chain": "bnb", "address": address})
 
 
 if __name__ == "__main__":
