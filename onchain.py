@@ -756,23 +756,35 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
                 f"https://bsc-mainnet.nodereal.io/v1/{NODEREAL_API_KEY}",
                 {"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []})
             blk = int(blk_req["result"], 16) if blk_req and "result" in blk_req else 0
-            d = await make_json_request(
-                f"https://bsc-mainnet.nodereal.io/v1/{NODEREAL_API_KEY}",
-                {"jsonrpc": "2.0", "id": 1, "method": "nr_getAssetTransfers",
-                 "params": [{"fromBlock": hex(max(0, blk - 500000)), "toBlock": "latest",
-                             "category": ["external", "20"],
-                             "withMetadata": False, "excludeZeroValue": True,
-                             "page": 1, "limit": n,
-                             "contract": ASTER_CONTRACT,
-                             "from": address.lower(), "to": address.lower()}]})
-            if d and "result" in d:
-                rows = [{"hash": t.get("hash"), "from": t.get("from"), "to": t.get("to"),
-                         "value": t.get("value"), "contract": t.get("contract"),
-                         "time": t.get("blockTimestamp")} for t in d["result"]][:n]
-                return json.dumps({"chain": "bnb", "address": address, "count": len(rows),
-                                   "transactions": rows, "source": "nodereal nr_getAssetTransfers"})
-            elif isinstance(d, dict):
-                nr_error = json.dumps(d.get("error", d))[:200]
+            # from/to sont des filtres d'adresse de TX : jamais les deux en meme temps
+            # ("from must be less than to" sinon). Deux appels, un par sens, fusionnes.
+            all_rows = []
+            for side in ("from", "to"):
+                d = await make_json_request(
+                    f"https://bsc-mainnet.nodereal.io/v1/{NODEREAL_API_KEY}",
+                    {"jsonrpc": "2.0", "id": 1, "method": "nr_getAssetTransfers",
+                     "params": [{"fromBlock": hex(max(0, blk - 500000)), "toBlock": "latest",
+                                 "category": ["external", "20"],
+                                 "withMetadata": False, "excludeZeroValue": True,
+                                 "page": 1, "limit": n,
+                                 "contract": ASTER_CONTRACT,
+                                 side: address.lower()}]})
+                if d and "result" in d:
+                    all_rows.extend(d["result"])
+                elif isinstance(d, dict):
+                    nr_error = json.dumps(d.get("error", d))[:200]
+            if all_rows:
+                seen = set()
+                rows = []
+                for t in all_rows:
+                    if t.get("hash") in seen:
+                        continue
+                    seen.add(t.get("hash"))
+                    rows.append({"hash": t.get("hash"), "from": t.get("from"), "to": t.get("to"),
+                                 "value": t.get("value"), "contract": t.get("contract"),
+                                 "time": t.get("blockTimestamp")})
+                return json.dumps({"chain": "bnb", "address": address, "count": len(rows[:n]),
+                                   "transactions": rows[:n], "source": "nodereal nr_getAssetTransfers"})
         except Exception as e:
             nr_error = str(e)[:200]
     # 2) Fallback sans cle : eth_getLogs Transfer (entrants topic2 ET sortants topic1)
