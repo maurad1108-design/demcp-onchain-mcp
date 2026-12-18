@@ -748,6 +748,7 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
     PublicNode bsc-rpc.publicnode.com + eth_getLogs sur le contrat ASTER (Transfer)."""
     n = max(1, min(100, int(limit)))
     # 1) NodeReal nr_getAssetTransfers
+    nr_error = None
     if NODEREAL_API_KEY:
         try:
             # fromBlock/toBlock en hexa requis ("latest" provoque une erreur 0% success)
@@ -770,8 +771,10 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
                          "time": t.get("blockTimestamp")} for t in d["result"]][:n]
                 return json.dumps({"chain": "bnb", "address": address, "count": len(rows),
                                    "transactions": rows, "source": "nodereal nr_getAssetTransfers"})
+            elif isinstance(d, dict):
+                nr_error = json.dumps(d.get("error", d))[:200]
         except Exception as e:
-            err_nr = str(e)[:100]
+            nr_error = str(e)[:200]
     # 2) Fallback sans cle : eth_getLogs Transfer (entrants topic2 ET sortants topic1)
     #    sur le contrat ASTER via PublicNode, plage 100k blocs, filtre client des 2 sens.
     try:
@@ -802,7 +805,8 @@ async def get_bnb_transfers(address: str = EVM_ADDRESS, limit: int = 25) -> str:
                          "dir": "out" if (lg.get("topics") or [None, ""])[1].endswith(address.lower().replace("0x", "")) else "in"})
         rows = rows[:n]
         return json.dumps({"chain": "bnb", "address": address, "count": len(rows),
-                           "transactions": rows, "source": "publicnode eth_getLogs ASTER (in+out)"})
+                           "transactions": rows, "source": "publicnode eth_getLogs ASTER (in+out)",
+                           "nodereal_error": nr_error})
     except Exception as e:
         return json.dumps({"error": f"BNB: NodeReal et PublicNode echoues ({str(e)[:100]})",
                            "chain": "bnb", "address": address})
