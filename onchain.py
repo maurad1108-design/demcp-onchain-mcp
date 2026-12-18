@@ -638,7 +638,7 @@ async def get_btc_transactions(address: str = BTC_ADDRESSES[0]) -> str:
 import os as _os
 NODEREAL_API_KEY = _os.environ.get("NODEREAL_API_KEY", "")
 HYPE_ADDRESS = "0x706Fc968E67F4f3ef91ffE96cD3d5218100f4668"  # = EVM_ADDRESS (wallet HyperEVM)
-ASTER_CONTRACT = "0x6B175474E89094C44Da98b954EedeAC495271d0F"  # placeholder, remplace par le contrat ASTER reel
+ASTER_CONTRACT = "0x000Ae314E2A2172a039B26378814C252734f556A"  # contrat ASTER (BNB Chain)
 
 
 @mcp.tool()
